@@ -131,19 +131,20 @@ h1 { font-size: 34px; font-weight: 600; color: var(--ink); margin: 8px 0 0; text
 .slots.win .slot:nth-child(3) { animation-delay: .16s; }
 .slots.win .slot:nth-child(4) { animation-delay: .24s; }
 .tray { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; min-height: 196px; align-content: center; }
-.tray.two { grid-template-columns: repeat(2, 1fr); }
 .tile {
   background: var(--tile); border: 2px solid var(--tile-edge); border-bottom-width: 6px; border-radius: 16px;
   font-family: var(--letters); font-weight: 400; font-size: 52px; line-height: 1; color: var(--ink);
   height: 92px; padding: 0 0 10px;
 }
-.tray.two .tile { font-size: 68px; height: 120px; }
-.tray.five { grid-template-columns: repeat(5, 1fr); }
 /* free building: letter keys, a nikud row, then delete/check */
 .tray.keys { gap: 8px; }
 .tray.keys .tile { font-size: 44px; height: 68px; }
 .tray.keys .tile.mark { width: 76px; }
 /* dictation check: every word on one screen */
+/* every letter, placed as on a Hebrew keyboard (left to right), ten keys to the widest row */
+.kbd { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; direction: ltr; }
+.kbd div { display: flex; justify-content: center; gap: 4px; }
+.kbd .tile, .tray.keys .kbd .tile { flex: none; width: calc((100% - 36px) / 10); height: 58px; padding: 0; font-size: clamp(24px, 7vw, 34px); border-radius: 10px; border-bottom-width: 4px; }
 .tray.list { grid-template-columns: 1fr; gap: 8px; }
 .tray.list.cols { grid-template-columns: repeat(2, 1fr); }
 .tray.list .tile { font-size: 34px; height: 60px; padding: 0 8px 6px; text-align: start; white-space: nowrap; }
@@ -291,6 +292,19 @@ const uniq = a => [...new Set(a)];
 const DAGESH = '\u05BC';
 /* the letter as heard: בּ כּ פּ keep their dagesh since it changes the sound; any other dagesh belongs with the nikud */
 const base = l => 'בכפ'.includes(l[0]) ? l : l.replace(DAGESH, '');
+/* the letter keys: all the letters in their places on a Hebrew keyboard, and above them the ones that sound different with a dot */
+const KEYS = [['שׂ', 'בּ', 'כּ', 'פּ'], [...'קראטוןםפ'], ['שׁ', ...'דגכעיחלךף'], [...'זסבהנמצתץ']];
+function keyboard(tray, make) {
+  const box = document.createElement('div'), all = KEYS.flat();
+  box.className = 'kbd';
+  KEYS.forEach((r, i) => {
+    const row = document.createElement('div');
+    /* a letter written some other way (a shin with no dot) still gets a key */
+    (i ? r : r.concat(D.bases.filter(l => !all.includes(l)))).forEach(l => row.appendChild(make(l)));
+    box.appendChild(row);
+  });
+  tray.appendChild(box);
+}
 const withDagesh = (l, on) => l[0] + (on ? DAGESH : '') + l.slice(1).replace(DAGESH, '');
 
 /* split a pointed word into [letter, nikud] parts, keeping every dagesh the teacher wrote */
@@ -734,27 +748,29 @@ function render() {
   tray.className = 'tray';
   if (phase === 'free') return renderFree();
   let opts, want;
-  if (phase === 'letters') { opts = D.bases; want = base(w.parts[g.pos][0]); tray.classList.add(opts.length <= 2 ? 'two' : opts.length > 8 ? 'five' : 'four'); }
+  if (phase === 'letters') want = base(w.parts[g.pos][0]);
   else if (phase === 'pointed') { opts = pointedChoices(w.parts[g.pos]); want = glyph(w.parts[g.pos]); }
   else if (g.sel === null) { tray.innerHTML = '<p>☝️</p>'; return; }
   else { const l = w.parts[g.sel][0]; opts = g.order.map(n => l + n); want = glyph(w.parts[g.sel]); }
-  opts.forEach(o => {
+  const tile = o => {
     const b = document.createElement('button');
     b.className = 'tile'; b.textContent = o;
     b.onclick = () => pick(b, o === want, want);
     if (little && o === want) b.classList.add('hint');
-    tray.appendChild(b);
-  });
+    return b;
+  };
+  if (phase === 'letters') keyboard(tray, tile);
+  else opts.forEach(o => tray.appendChild(tile(o)));
 }
 
 /* build the whole word like on paper — a letter, then its nikud — with no slots and no feedback until she presses check */
 function renderFree() {
   const tray = $('tray'), want = g.w.parts, keys = {};
-  tray.classList.add(D.bases.length > 8 ? 'five' : 'four', 'keys');
+  tray.classList.add('keys');
   const add = (parent, label, cls, fn) => { const b = document.createElement('button'); b.className = cls; b.textContent = label; b.onclick = () => { if (!g.busy) fn(); }; parent.appendChild(b); return b; };
   const row = () => { const r = document.createElement('div'); r.className = 'row'; r.style.gridColumn = '1 / -1'; tray.appendChild(r); return r; };
   const changed = () => { g.marks = null; render(); };
-  D.bases.forEach(l => keys[l] = add(tray, l, 'tile', () => { if (g.built.length < want.length + 2) { g.built.push([l, '']); changed(); } }));
+  keyboard(tray, l => keys[l] = add(tray, l, 'tile', () => { if (g.built.length < want.length + 2) { g.built.push([l, '']); changed(); } }));
   const marks = row();
   /* nikud keys show the last letter as it would look, so she sees בָ בַ בְ rather than bare marks */
   const last = g.built[g.built.length - 1];
@@ -799,7 +815,7 @@ function pick(btn, right, want) {
     g.mistakes++; g.slotMist++;
     tone([180]);
     btn.classList.remove('no'); void btn.offsetWidth; btn.classList.add('no');
-    if (g.slotMist >= 2) [...$('tray').children].forEach(b => { if (b.textContent === want) b.classList.add('hint'); });
+    if (g.slotMist >= 2) $('tray').querySelectorAll('.tile').forEach(b => { if (b.textContent === want) b.classList.add('hint'); });
     return;
   }
   g.slotMist = 0;
